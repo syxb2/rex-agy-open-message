@@ -17,7 +17,7 @@ end
 
 rex.action{
   name = "agy_markdown_preview",
-  title = "AGY Markdown Preview",
+  title = "Antigravity: Open Message in Markdown Preview",
   args = { n = "string?" },
   run = function(ctx, args)
     local script = find_preview_script()
@@ -27,7 +27,7 @@ rex.action{
     local n = (args and args.n ~= nil) and tostring(args.n) or ""
     if n == "" and ctx and ctx.origin == "palette" then
       local val = rex.ui.input{
-        title = "AGY Markdown Preview",
+        title = "Antigravity: Open Message in Markdown Preview",
         placeholder = "Response index n (leave empty for 1)",
         value = "",
         confirm = "Open",
