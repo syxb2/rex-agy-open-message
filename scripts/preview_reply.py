@@ -11,13 +11,16 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
+import urllib.parse
 
 OUT_FILE = "/tmp/agy-preview.md"
 APP_BUNDLE_ID = "sh.pluk.md-preview"
 MAP_DIR = Path("/tmp/agy-rex-map")
 BRAIN_DIR = Path.home() / ".gemini" / "antigravity-cli" / "brain"
+CONVERSATIONS_DIR = Path.home() / ".gemini" / "antigravity-cli" / "conversations"
 REX_CANDIDATES = (
     "/opt/homebrew/bin/rex",
     "/usr/local/bin/rex",
@@ -27,8 +30,12 @@ REX_CANDIDATES = (
     ),
 )
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+PRESENCE_LOCK_RE = re.compile(r"/\.gemini/antigravity-cli/presence/([0-9a-fA-F-]{36})\.lock$")
 DB_PATH_RE = re.compile(r"/\.gemini/antigravity-cli/conversations/([0-9a-fA-F-]{36})\.db$")
+BRAIN_PATH_RE = re.compile(r"/\.gemini/antigravity-cli/brain/([0-9a-fA-F-]{36})(?:/|$)")
 AGY_NAMES = frozenset({"antigravity", "agy"})
+
+Source = tuple[str, Path]
 
 
 def find_rex_bin() -> str | None:
@@ -45,21 +52,29 @@ def prefer_full_transcript(path_str: str) -> Path | None:
     full_p = p.with_name("transcript_full.jsonl")
     if full_p.is_file() and full_p.stat().st_size > 0:
         return full_p
-    if p.is_file():
+    if p.is_file() and p.stat().st_size > 0:
         return p
     return None
 
 
-def conv_id_to_transcript(conv_id: str) -> Path | None:
+def conv_id_to_source(conv_id: str) -> Source | None:
     if not conv_id or not UUID_RE.match(conv_id):
         return None
-    logs_dir = BRAIN_DIR / conv_id.lower() / ".system_generated" / "logs"
+    cid = conv_id.lower()
+    logs_dir = BRAIN_DIR / cid / ".system_generated" / "logs"
+
     full_p = logs_dir / "transcript_full.jsonl"
     if full_p.is_file() and full_p.stat().st_size > 0:
-        return full_p
+        return ("jsonl", full_p)
+
+    db_p = CONVERSATIONS_DIR / f"{cid}.db"
+    if db_p.is_file() and db_p.stat().st_size > 0:
+        return ("sqlite", db_p)
+
     compact_p = logs_dir / "transcript.jsonl"
-    if compact_p.is_file():
-        return compact_p
+    if compact_p.is_file() and compact_p.stat().st_size > 0:
+        return ("jsonl", compact_p)
+
     return None
 
 
@@ -168,7 +183,14 @@ def find_agy_pid_in_block(rex_bin: str, clean_env: dict[str, str], block_id: str
     return None
 
 
-def find_live_conv_via_lsof(agy_pid: int) -> Path | None:
+def _append_unique(items: list[str], seen: set[str], value: str) -> None:
+    lowered = value.lower()
+    if lowered not in seen:
+        seen.add(lowered)
+        items.append(lowered)
+
+
+def find_live_conv_via_lsof(agy_pid: int) -> Source | None:
     try:
         proc = subprocess.run(
             ["/usr/sbin/lsof", "-Fn", "-p", str(agy_pid)],
@@ -182,14 +204,33 @@ def find_live_conv_via_lsof(agy_pid: int) -> Path | None:
     except (OSError, subprocess.SubprocessError):
         return None
 
+    presence_ids: list[str] = []
+    db_ids: list[str] = []
+    brain_ids: list[str] = []
+    seen_presence: set[str] = set()
+    seen_db: set[str] = set()
+    seen_brain: set[str] = set()
+
     for line in proc.stdout.splitlines():
         if not line.startswith("n"):
             continue
-        m = DB_PATH_RE.search(line[1:])
-        if m:
-            transcript = conv_id_to_transcript(m.group(1))
-            if transcript is not None:
-                return transcript
+        target = line[1:]
+        m_presence = PRESENCE_LOCK_RE.search(target)
+        if m_presence:
+            _append_unique(presence_ids, seen_presence, m_presence.group(1))
+            continue
+        m_db = DB_PATH_RE.search(target)
+        if m_db:
+            _append_unique(db_ids, seen_db, m_db.group(1))
+            continue
+        m_brain = BRAIN_PATH_RE.search(target)
+        if m_brain:
+            _append_unique(brain_ids, seen_brain, m_brain.group(1))
+
+    for cid in presence_ids + db_ids + brain_ids:
+        source = conv_id_to_source(cid)
+        if source is not None:
+            return source
     return None
 
 
@@ -206,7 +247,7 @@ def find_transcript_from_resume_records(
     rex_bin: str,
     clean_env: dict[str, str],
     block_id: str,
-) -> tuple[float, Path] | None:
+) -> tuple[float, Source] | None:
     data = run_json([rex_bin, "block", "call", "-b", block_id, "program_resume_records"], env=clean_env)
     records = (data or {}).get("records") or []
     if not records:
@@ -220,13 +261,13 @@ def find_transcript_from_resume_records(
             continue
         for i, token in enumerate(cmd[:-1]):
             if token == "--resume" and UUID_RE.match(str(cmd[i + 1])):
-                transcript = conv_id_to_transcript(str(cmd[i + 1]))
-                if transcript is not None:
-                    return parse_rfc3339_ts(str(rec.get("reported_at") or "")), transcript
+                source = conv_id_to_source(str(cmd[i + 1]))
+                if source is not None:
+                    return parse_rfc3339_ts(str(rec.get("reported_at") or "")), source
     return None
 
 
-def find_transcript_from_map(block_id: str) -> tuple[float, Path] | None:
+def find_transcript_from_map(block_id: str) -> tuple[float, Source] | None:
     safe_block = re.sub(r"[^A-Za-z0-9._-]", "_", block_id)
     map_file = MAP_DIR / f"{safe_block}.json"
     if not map_file.is_file():
@@ -235,26 +276,32 @@ def find_transcript_from_map(block_id: str) -> tuple[float, Path] | None:
         entry = json.loads(map_file.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
+
+    updated_at = float(entry.get("updated_at") or 0.0)
     transcript = prefer_full_transcript(str(entry.get("transcript_path") or ""))
-    if transcript is None:
-        return None
-    return float(entry.get("updated_at") or 0.0), transcript
+    if transcript is not None:
+        return updated_at, ("jsonl", transcript)
+
+    source = conv_id_to_source(str(entry.get("conversation_id") or ""))
+    if source is not None:
+        return updated_at, source
+    return None
 
 
 def resolve_block_transcript(
     rex_bin: str,
     clean_env: dict[str, str],
     block_id: str,
-) -> tuple[Path | None, str | None]:
+) -> tuple[Source | None, str | None]:
     agy_pid = find_agy_pid_in_block(rex_bin, clean_env, block_id)
     if agy_pid is None:
         return None, "No Antigravity CLI running in the focused Rex pane."
 
-    live_path = find_live_conv_via_lsof(agy_pid)
-    if live_path is not None:
-        return live_path, None
+    live_source = find_live_conv_via_lsof(agy_pid)
+    if live_source is not None:
+        return live_source, None
 
-    candidates: list[tuple[float, Path]] = []
+    candidates: list[tuple[float, Source]] = []
     mapped = find_transcript_from_map(block_id)
     if mapped is not None:
         candidates.append(mapped)
@@ -269,23 +316,37 @@ def resolve_block_transcript(
     return None, "No active Antigravity conversation in the focused Rex pane."
 
 
-def resolve_latest_transcript() -> Path | None:
+def resolve_latest_source() -> Source | None:
+    candidates: list[tuple[float, Source]] = []
+
     pattern_full = os.path.expanduser(
         "~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl"
     )
-    candidates = [Path(f) for f in glob.glob(pattern_full)]
+    for f in glob.glob(pattern_full):
+        p = Path(f)
+        if p.is_file() and p.stat().st_size > 0:
+            candidates.append((p.stat().st_mtime, ("jsonl", p)))
+
+    if CONVERSATIONS_DIR.is_dir():
+        for db in CONVERSATIONS_DIR.glob("*.db"):
+            if db.is_file() and db.stat().st_size > 0 and UUID_RE.match(db.stem):
+                candidates.append((db.stat().st_mtime, ("sqlite", db)))
+
     if not candidates:
         pattern_compact = os.path.expanduser(
             "~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl"
         )
-        candidates = [Path(f) for f in glob.glob(pattern_compact)]
+        for f in glob.glob(pattern_compact):
+            p = Path(f)
+            if p.is_file() and p.stat().st_size > 0:
+                candidates.append((p.stat().st_mtime, ("jsonl", p)))
 
     if not candidates:
         return None
-    return max(candidates, key=lambda p: p.stat().st_mtime)
+    return max(candidates, key=lambda item: item[0])[1]
 
 
-def extract_replies(transcript_path: Path) -> list[str]:
+def extract_replies_from_jsonl(transcript_path: Path) -> list[str]:
     final_replies: list[str] = []
     all_replies: list[str] = []
 
@@ -308,6 +369,135 @@ def extract_replies(transcript_path: Path) -> list[str]:
                 final_replies.append(content)
 
     return final_replies if final_replies else all_replies
+
+
+def _read_varint(buf: bytes, pos: int) -> tuple[int, int]:
+    res = 0
+    shift = 0
+    end = len(buf)
+    while pos < end:
+        b = buf[pos]
+        pos += 1
+        res |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            return res, pos
+        shift += 7
+        if shift > 63:
+            raise ValueError("Varint overflow")
+    raise ValueError("Truncated varint")
+
+
+def _parse_pb_fields(buf: bytes) -> list[tuple[int, int, object]]:
+    pos = 0
+    end = len(buf)
+    fields: list[tuple[int, int, object]] = []
+    while pos < end:
+        tag, pos = _read_varint(buf, pos)
+        field_num = tag >> 3
+        wire_type = tag & 7
+        if wire_type == 0:
+            val, pos = _read_varint(buf, pos)
+        elif wire_type == 1:
+            if pos + 8 > end:
+                raise ValueError("Truncated 64-bit field")
+            val = buf[pos : pos + 8]
+            pos += 8
+        elif wire_type == 2:
+            length, pos = _read_varint(buf, pos)
+            if length < 0 or pos + length > end:
+                raise ValueError("Truncated length-delimited field")
+            val = buf[pos : pos + length]
+            pos += length
+        elif wire_type == 5:
+            if pos + 4 > end:
+                raise ValueError("Truncated 32-bit field")
+            val = buf[pos : pos + 4]
+            pos += 4
+        else:
+            raise ValueError(f"Unsupported protobuf wire type: {wire_type}")
+        fields.append((field_num, wire_type, val))
+    return fields
+
+
+def _open_sqlite_readonly(db_path: Path) -> sqlite3.Connection:
+    wal_path = db_path.with_name(db_path.name + "-wal")
+    quoted = urllib.parse.quote(str(db_path))
+    uri = f"file:{quoted}?mode=ro" if wal_path.exists() else f"file:{quoted}?mode=ro&immutable=1"
+
+    con: sqlite3.Connection | None = None
+    try:
+        con = sqlite3.connect(uri, uri=True, timeout=1.0)
+        con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        return con
+    except sqlite3.OperationalError:
+        if con is not None:
+            try:
+                con.close()
+            except sqlite3.Error:
+                pass
+        con = sqlite3.connect(str(db_path), timeout=1.0)
+        con.execute("PRAGMA query_only = ON")
+        return con
+
+
+def extract_replies_from_sqlite(db_path: Path) -> list[str]:
+    final_replies: list[str] = []
+    all_replies: list[str] = []
+    con: sqlite3.Connection | None = None
+    try:
+        con = _open_sqlite_readonly(db_path)
+        rows = con.execute("SELECT step_payload FROM steps WHERE step_type = 15 ORDER BY idx")
+        for (blob,) in rows:
+            if not blob:
+                continue
+            try:
+                top = _parse_pb_fields(bytes(blob))
+                planner_bytes: bytes | None = None
+                for field_num, wire_type, val in top:
+                    if field_num == 20 and wire_type == 2 and isinstance(val, bytes):
+                        planner_bytes = val
+                        break
+                if not planner_bytes:
+                    continue
+
+                raw_response = ""
+                modified_response = ""
+                has_tool_calls = False
+                for sub_num, sub_wire, sub_val in _parse_pb_fields(planner_bytes):
+                    if sub_wire != 2 or not isinstance(sub_val, bytes):
+                        continue
+                    if sub_num == 1:
+                        raw_response = sub_val.decode("utf-8", errors="replace").strip()
+                    elif sub_num == 8:
+                        modified_response = sub_val.decode("utf-8", errors="replace").strip()
+                    elif sub_num == 7:
+                        has_tool_calls = True
+            except ValueError:
+                continue
+
+            content = modified_response or raw_response
+            if not content:
+                continue
+            all_replies.append(content)
+            if not has_tool_calls:
+                final_replies.append(content)
+    except (sqlite3.Error, OSError):
+        return []
+    finally:
+        if con is not None:
+            try:
+                con.close()
+            except sqlite3.Error:
+                pass
+
+    return final_replies if final_replies else all_replies
+
+
+def extract_replies(source: Source) -> list[str]:
+    kind, path = source
+    if kind == "sqlite":
+        return extract_replies_from_sqlite(path)
+    return extract_replies_from_jsonl(path)
 
 
 def parse_args(argv: list[str]) -> tuple[str | None, str]:
@@ -349,35 +539,36 @@ def main() -> int:
         print("Invalid argument: expected a positive integer (e.g. 2).")
         return 1
 
-    transcript: Path | None = None
+    source: Source | None = None
     rex_bin = find_rex_bin()
     clean_env = os.environ.copy()
-    clean_env.pop("REX_BLOCK", None)
+    for var_name in ("REX_BLOCK", "REX_SESSION", "REX_WINDOW"):
+        clean_env.pop(var_name, None)
 
     if block_id:
         if not rex_bin:
             print("Rex CLI not found.")
             return 1
-        transcript, err = resolve_block_transcript(rex_bin, clean_env, block_id)
+        source, err = resolve_block_transcript(rex_bin, clean_env, block_id)
         if err:
             print(err)
             return 1
     elif rex_bin:
         focused_block = get_focused_rex_block(rex_bin, clean_env)
         if focused_block:
-            transcript, err = resolve_block_transcript(rex_bin, clean_env, focused_block)
+            source, err = resolve_block_transcript(rex_bin, clean_env, focused_block)
             if err:
                 print(err)
                 return 1
 
-    if transcript is None:
-        transcript = resolve_latest_transcript()
+    if source is None:
+        source = resolve_latest_source()
 
-    if transcript is None or not transcript.is_file():
-        print("Transcript file not found.")
+    if source is None or not source[1].is_file():
+        print("Conversation transcript not found.")
         return 1
 
-    replies = extract_replies(transcript)
+    replies = extract_replies(source)
     total = len(replies)
     if total == 0:
         print("No assistant responses available.")

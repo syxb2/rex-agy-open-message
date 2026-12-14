@@ -36,8 +36,8 @@ rex-agy-mdp/
 1. **Rex 原生传入聚焦窗格**：在 Rex 中按下 `Cmd + Shift + M` 或从命令面板触发 **AGY Markdown Preview** 时，[`rex/init.lua`](rex/init.lua) 会读取当前聚焦窗格的 `ctx.block_id` 并传入 [`scripts/preview_reply.py`](scripts/preview_reply.py)。
 2. **三层精确解析该窗格的 `agy` 会话**：
    - 先通过 `rex block call -b <block_id> process` 确认该窗格内运行着 `antigravity` / `agy` 进程。
-   - 优先使用 `lsof` 检查该进程实时打开的会话数据库 UUID；其次对比 `/tmp/agy-rex-map/` 映射（由静默钩子 [`scripts/track_rex_session.py`](scripts/track_rex_session.py) 维护，自动过滤子代理）和 Rex 的 `program_resume_records`（支持识别安装前就已打开的旧窗口）。
-3. **过滤过程旁白并刷新预览**：只按最终 `PLANNER_RESPONSE` 回复倒序提取第 `n` 条，原地写入 `/tmp/agy-preview.md` 并调用 `open -b sh.pluk.md-preview /tmp/agy-preview.md`。
+   - 优先使用 `lsof` 按 `presence/<UUID>.lock`、`conversations/<UUID>.db`、`brain/<UUID>` 顺序识别该进程当前占用的主会话 UUID（新窗口刚 `/resume` 完还未发消息也能立刻定位）；其次对比 `/tmp/agy-rex-map/` 映射（由静默钩子 [`scripts/track_rex_session.py`](scripts/track_rex_session.py) 维护，自动过滤子代理）和 Rex 的 `program_resume_records`。
+3. **多数据源过滤旁白并刷新预览**：优先读取 `transcript_full.jsonl`，若从 Antigravity Desktop 同步或刚恢复的会话尚未生成日志文件，则只读解析 `conversations/<UUID>.db` 中的结构化回复，过滤工具调用过程旁白后倒序提取第 `n` 条，原地写入 `/tmp/agy-preview.md` 并调用 `open -b sh.pluk.md-preview /tmp/agy-preview.md`。
 
 ## 安装步骤
 

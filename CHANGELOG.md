@@ -1,0 +1,26 @@
+# 更新日志（Changelog）
+
+本项目的所有重要变更都会记录在此文件中。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [1.0.1] - 2026-12-14
+
+### 修复
+
+- 修复在新开的 `agy` 中通过 `/resume` 恢复已有对话（包括从 Antigravity Desktop 复制或同步过来的会话）后，在发送新消息前立刻按快捷键无法打开 Markdown Preview 的问题。
+- 升级 [`scripts/preview_reply.py`](scripts/preview_reply.py) 的 `lsof` 实时句柄检测，按 `presence/<UUID>.lock` → `conversations/<UUID>.db` → `brain/<UUID>` 优先级定位当前主会话，执行 `/resume` 后可即时命中并继续隔离后台子代理。
+- 为 [`scripts/preview_reply.py`](scripts/preview_reply.py) 增加只读 SQLite 与纯标准库 Protobuf 解析能力（读取 `conversations/<UUID>.db` 中 `step_type = 15` 的 `PLANNER_RESPONSE`），解决尚未生成 `.system_generated/logs/transcript_full.jsonl` 的会话无法预览的问题；空闲 WAL 数据库通过 `?mode=ro&immutable=1` 安全读取，不产生写锁或额外文件。
+- 调用 `rex block call` 前同时移除继承的 `REX_BLOCK`、`REX_SESSION` 与 `REX_WINDOW` 环境变量，避免跨 Rex 会话查询窗格时受当前执行上下文干扰。
+- 放宽 [`scripts/track_rex_session.py`](scripts/track_rex_session.py) 的映射写入条件：只要存在 `conversationId` 即可写入 `/tmp/agy-rex-map/`，不再强依赖 `transcriptPath` 非空。
+
+### 文档
+
+- 新增实现原理说明文档 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
+- 同步更新 [`README.md`](README.md) 中的会话解析与多数据源说明。
+
+## [1.0.0] - 2026-12-14
+
+### 新增
+
+- 初始版本发布：通过 `agy` 静默生命周期钩子（`SessionStart`、`PreInvocation`、`Stop`）与 Rex 原生动作 `agy_markdown_preview` 协作，零模型开销、零上下文污染地在 Markdown Preview.app 中打开当前聚焦窗格的回复。
+- 支持多标签页与分屏精准隔离（基于 Rex `ctx.block_id`）、`Cmd + Shift + M` 一键打开最新回复、`Cmd + Shift + P` 命令面板弹窗输入 `n` 打开倒数第 `n` 条最终回复。
+- 原地覆写单一临时文件 `/tmp/agy-preview.md`（保留 inode），支持预览窗口原地刷新且关闭时无保存提示。

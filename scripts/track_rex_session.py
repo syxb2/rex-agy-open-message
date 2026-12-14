@@ -49,7 +49,7 @@ def track_session(payload: dict) -> None:
 
     conv_id = str(payload.get("conversationId") or "").strip()
     transcript_path = str(payload.get("transcriptPath") or "").strip()
-    if not conv_id or not transcript_path:
+    if not conv_id:
         return
 
     if is_subagent(conv_id, payload):
