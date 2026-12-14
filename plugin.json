@@ -1,0 +1,8 @@
+{
+  "name": "rex-agy-mdp",
+  "displayName": "Rex AGY Markdown Preview",
+  "version": "1.0.0",
+  "description": "Preview the latest (or Nth latest) Antigravity CLI reply from the focused Rex pane in Markdown Preview.app.",
+  "license": "MIT",
+  "keywords": ["rex", "antigravity", "agy", "markdown-preview", "macos"]
+}

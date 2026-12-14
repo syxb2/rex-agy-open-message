@@ -1,0 +1,83 @@
+# rex-agy-mdp
+
+在 **Rex** 终端中一键把当前聚焦标签页或分屏里运行的 **Antigravity CLI（`agy`）** 最新（或倒数第 `n` 条）助手回复，快速打开到 macOS **Markdown Preview.app** 中阅读。
+
+## 解决的问题
+
+- **零模型开销、零上下文污染**：不注册 `agy` 斜杠技能，不调用大模型，不会向对话历史写入多余记录。
+- **多标签页与分屏绝不串线**：由 Rex 原生把当前聚焦窗格的 `ctx.block_id` 直接传给脚本，切换到哪个标签页或分屏就精准读取哪一个的回复。
+- **单文件复用、关窗不弹窗**：始终原地覆盖写入 `/tmp/agy-preview.md`，预览窗口开着时会原地刷新；按 `Cmd + W` 关闭不会弹窗提示保存。
+- **支持回看历史回复**：默认打开最新第 1 条助手回复，也支持通过 Rex 命令面板传入参数 `n` 打开倒数第 `n` 条回复。
+
+## 环境要求
+
+- macOS
+- [Rex](https://www.superlogical.com/rex/docs/what-is-rex)（支持 `rex` CLI 与 `~/.config/rex/init.lua`）
+- Google Antigravity CLI（`agy`）
+- [Markdown Preview.app](https://github.com/pluk-inc/markdown-preview)（Bundle ID：`sh.pluk.md-preview`）
+
+## 项目结构
+
+```text
+rex-agy-mdp/
+├── plugin.json                    # agy 插件清单
+├── hooks.json                     # 静默注册 SessionStart / PreInvocation / Stop 钩子
+├── scripts/
+│   ├── track_rex_session.py       # 静默记录 REX_BLOCK 与当前会话文件路径的映射
+│   └── preview_reply.py           # 提取指定窗格的 agy 回复并在 Markdown Preview 打开
+├── rex/
+│   └── init.lua                   # Rex 自定义动作与 Cmd+Shift+M 快捷键绑定
+├── LICENSE
+└── README.md
+```
+
+## 工作原理
+
+1. **Rex 原生传入聚焦窗格**：在 Rex 中按下 `Cmd + Shift + M` 或从命令面板触发 **AGY Markdown Preview** 时，[`rex/init.lua`](rex/init.lua) 会读取当前聚焦窗格的 `ctx.block_id` 并传入 [`scripts/preview_reply.py`](scripts/preview_reply.py)。
+2. **三层精确解析该窗格的 `agy` 会话**：
+   - 先通过 `rex block call -b <block_id> process` 确认该窗格内运行着 `antigravity` / `agy` 进程。
+   - 优先使用 `lsof` 检查该进程实时打开的会话数据库 UUID；其次对比 `/tmp/agy-rex-map/` 映射（由静默钩子 [`scripts/track_rex_session.py`](scripts/track_rex_session.py) 维护，自动过滤子代理）和 Rex 的 `program_resume_records`（支持识别安装前就已打开的旧窗口）。
+3. **过滤过程旁白并刷新预览**：只按最终 `PLANNER_RESPONSE` 回复倒序提取第 `n` 条，原地写入 `/tmp/agy-preview.md` 并调用 `open -b sh.pluk.md-preview /tmp/agy-preview.md`。
+
+## 安装步骤
+
+### 1. 安装 `agy` 静默追踪插件
+
+```bash
+agy plugin install /path/to/rex-agy-mdp
+agy plugin list
+```
+
+### 2. 配置 Rex 动作与快捷键
+
+将 [`rex/init.lua`](rex/init.lua) 的内容追加到 `~/.config/rex/init.lua` 末尾（若文件不存在会自动创建，已有配置也不会被覆盖），然后校验并热重载 Rex：
+
+```bash
+mkdir -p ~/.config/rex
+[ -s ~/.config/rex/init.lua ] && printf '\n' >> ~/.config/rex/init.lua
+cat rex/init.lua >> ~/.config/rex/init.lua
+rex config check
+rex config reload
+```
+
+> `rex/init.lua` 会按顺序自动查找 `~/.gemini/config/plugins/rex-agy-mdp/scripts/preview_reply.py` 和 `~/Code/rex-agy-mdp/scripts/preview_reply.py`，不硬编码用户名或机器路径。
+
+## 使用方法
+
+- **一键打开当前窗格的最新回复**：在任意 Rex 标签页或分屏中按下 **`Cmd + Shift + M`**
+- **打开倒数第 N 条回复**：按下 **`Cmd + Shift + P`** 打开 Rex 命令面板 -> 选中 **`AGY Markdown Preview`** 回车后会弹出输入框，输入 `n`（例如 `2`）再回车即可（留空直接回车默认打开最新第 1 条，按 `Esc` 取消）
+- **命令行测试或直接调用**：
+
+```bash
+rex do -b "$REX_BLOCK" agy_markdown_preview --json
+rex do -b "$REX_BLOCK" agy_markdown_preview n=2 --json
+```
+
+## 卸载与回滚
+
+```bash
+agy plugin uninstall rex-agy-mdp
+# 如果 ~/.config/rex/init.lua 里还有其他个人配置，请改为只删除 rex-agy-mdp 相关段落
+# 如果没有个人配置则执行 rm -f ~/.config/rex/init.lua
+rex config reload
+```
