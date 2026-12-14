@@ -1,9 +1,9 @@
-local function find_preview_script()
+local function find_open_message_script()
   local home = (os and os.getenv and os.getenv("HOME")) or ""
   if home == "" then return nil end
   local candidates = {
-    home .. "/.gemini/config/plugins/rex-agy-mdp/scripts/preview_reply.py",
-    home .. "/Code/rex-agy-mdp/scripts/preview_reply.py",
+    home .. "/.gemini/config/plugins/rex-agy-open-message/scripts/open_message.py",
+    home .. "/Code/rex-agy-open-message/scripts/open_message.py",
   }
   for _, path in ipairs(candidates) do
     local f = io and io.open and io.open(path, "r")
@@ -16,18 +16,18 @@ local function find_preview_script()
 end
 
 rex.action{
-  name = "agy_markdown_preview",
-  title = "Antigravity: Open Message in Markdown Preview",
+  name = "agy_open_message",
+  title = "Antigravity: Open Message",
   args = { n = "string?" },
   run = function(ctx, args)
-    local script = find_preview_script()
+    local script = find_open_message_script()
     if not script then
-      error("rex-agy-mdp script not found. Install the plugin or clone rex-agy-mdp.", 0)
+      error("rex-agy-open-message script not found. Install the plugin or clone rex-agy-open-message.", 0)
     end
     local n = (args and args.n ~= nil) and tostring(args.n) or ""
     if n == "" and ctx and ctx.origin == "palette" then
       local val = rex.ui.input{
-        title = "Antigravity: Open Message in Markdown Preview",
+        title = "Antigravity: Open Message",
         placeholder = "Response index n (leave empty for 1)",
         value = "",
         confirm = "Open",
@@ -59,4 +59,4 @@ rex.action{
   end,
 }
 
-rex.bind("cmd+shift+m", "agy_markdown_preview")
+rex.bind("cmd+shift+m", "agy_open_message")

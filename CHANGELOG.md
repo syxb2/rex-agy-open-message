@@ -2,6 +2,13 @@
 
 本项目的所有重要变更都会记录在此文件中。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.1.0] - 2026-12-14
+
+### 变更
+
+- 默认改为使用 macOS 本机 `.md` 默认打开方式（`/usr/bin/open /tmp/agy-message.md`），不再硬编码特定应用；同时支持通过环境变量 `AGY_OPEN_MESSAGE_APP` 临时指定应用名、`.app` 路径或 Bundle ID。
+- 插件与项目整体更名为 `rex-agy-open-message`（入口脚本改为 [`scripts/open_message.py`](scripts/open_message.py)，Rex 动作改为 `agy_open_message`，临时文件改为 `/tmp/agy-message.md`，环境变量前缀改为 `AGY_OPEN_MESSAGE_*`）。
+
 ## [1.0.1] - 2026-12-14
 
 ### 修复

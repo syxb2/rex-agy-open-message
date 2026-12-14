@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Open the latest (or Nth latest) Antigravity CLI reply for a Rex pane in Markdown Preview."""
+"""Open the latest (or Nth latest) Antigravity CLI reply for a Rex pane in the default Markdown app."""
 
 from __future__ import annotations
 
@@ -16,8 +16,7 @@ import subprocess
 import sys
 import urllib.parse
 
-OUT_FILE = "/tmp/agy-preview.md"
-APP_BUNDLE_ID = "sh.pluk.md-preview"
+OUT_FILE = "/tmp/agy-message.md"
 MAP_DIR = Path("/tmp/agy-rex-map")
 BRAIN_DIR = Path.home() / ".gemini" / "antigravity-cli" / "brain"
 CONVERSATIONS_DIR = Path.home() / ".gemini" / "antigravity-cli" / "conversations"
@@ -500,6 +499,15 @@ def extract_replies(source: Source) -> list[str]:
     return extract_replies_from_jsonl(path)
 
 
+def build_open_cmd(file_path: str) -> tuple[list[str], str]:
+    app = (os.environ.get("AGY_OPEN_MESSAGE_APP") or "").strip()
+    if not app:
+        return ["/usr/bin/open", file_path], "default Markdown app"
+    if "/" not in app and "." in app and not app.lower().endswith(".app"):
+        return ["/usr/bin/open", "-b", app, file_path], app
+    return ["/usr/bin/open", "-a", app, file_path], app
+
+
 def parse_args(argv: list[str]) -> tuple[str | None, str]:
     block_id: str | None = None
     positional: list[str] = []
@@ -583,19 +591,20 @@ def main() -> int:
     with open(OUT_FILE, "w", encoding="utf-8") as f:
         f.write(target_reply.rstrip() + "\n")
 
-    if os.environ.get("AGY_MDP_NO_OPEN") != "1":
+    open_cmd, target_label = build_open_cmd(OUT_FILE)
+    if os.environ.get("AGY_OPEN_MESSAGE_NO_OPEN") != "1":
         proc = subprocess.run(
-            ["/usr/bin/open", "-b", APP_BUNDLE_ID, OUT_FILE],
+            open_cmd,
             capture_output=True,
             text=True,
             check=False,
         )
         if proc.returncode != 0:
             err = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
-            print(f"Failed to open Markdown Preview: {err}")
+            print(f"Failed to open Markdown file: {err}")
             return 1
 
-    print(f"Opened response #{index} of {total} in Markdown Preview.")
+    print(f"Opened response #{index} of {total} in {target_label}.")
     return 0
 
 

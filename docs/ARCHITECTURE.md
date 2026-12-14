@@ -1,6 +1,6 @@
-# 实现原理说明（`rex-agy-mdp`）
+# 实现原理说明（`rex-agy-open-message`）
 
-本文档说明 `rex-agy-mdp` 如何在 **Rex** 多标签页、多窗口与分屏环境下，以**零模型消耗**、**零上下文污染**、**不串线**且**单临时文件原地刷新**的方式，将 Antigravity CLI（`agy`）的助手回复快速打开到 **Markdown Preview.app** 中。
+本文档说明 `rex-agy-open-message` 如何在 **Rex** 多标签页、多窗口与分屏环境下，以**零模型消耗**、**零上下文污染**、**不串线**且**单临时文件原地刷新**的方式，将 Antigravity CLI（`agy`）的助手回复快速用 macOS 默认的 Markdown 应用打开。
 
 ---
 
@@ -9,7 +9,7 @@
 整个方案由两部分配合完成：
 
 1. **被动静默追踪侧（`agy` 插件）**：通过 [`hooks.json`](../hooks.json) 挂载 [`scripts/track_rex_session.py`](../scripts/track_rex_session.py)，在对话生命周期节点把 `REX_BLOCK` 窗格标识与当前主对话记录路径的映射实时写入 `/tmp/agy-rex-map/`。
-2. **主动触发提取侧（Rex 原生动作 + Python 提取器）**：通过 [`rex/init.lua`](../rex/init.lua) 接收当前聚焦窗格的 `ctx.block_id` 与触发方式 `ctx.origin`，调用 [`scripts/preview_reply.py`](../scripts/preview_reply.py) 精确定位该窗格的会话并提取第 `n` 条最终回复，原地覆写 `/tmp/agy-preview.md` 后唤起 `Markdown Preview.app`。
+2. **主动触发提取侧（Rex 原生动作 + Python 提取器）**：通过 [`rex/init.lua`](../rex/init.lua) 接收当前聚焦窗格的 `ctx.block_id` 与触发方式 `ctx.origin`，调用 [`scripts/open_message.py`](../scripts/open_message.py) 精确定位该窗格的会话并提取第 `n` 条最终回复，原地覆写 `/tmp/agy-message.md` 后交由系统默认 Markdown 应用打开。
 
 ```mermaid
 flowchart TD
@@ -21,16 +21,16 @@ flowchart TD
     end
 
     subgraph Active["主动预览路径（Rex 快捷键或命令面板）"]
-        F["用户按 Cmd+Shift+M 或从 Cmd+Shift+P 触发"] --> G["rex/init.lua: agy_markdown_preview"]
+        F["用户按 Cmd+Shift+M 或从 Cmd+Shift+P 触发"] --> G["rex/init.lua: agy_open_message"]
         G --> H{"ctx.origin == palette 且未传 n"}
         H -- "是" --> I["弹出 rex.ui.input 输入框填写 n"]
-        H -- "否" --> J["直接带着 ctx.block_id 调用 preview_reply.py"]
+        H -- "否" --> J["直接带着 ctx.block_id 调用 open_message.py"]
         I --> J
         J --> K["rex block call process 检查窗格中是否运行 agy"]
         K --> L["按 lsof(presence.lock -> .db -> brain) 或映射表/resume记录定位"]
         L --> M["优先读 transcript_full.jsonl，缺失时只读解析 conversations/*.db"]
-        M --> N["原地覆写 /tmp/agy-preview.md（保留 inode）"]
-        N --> O["open -b sh.pluk.md-preview /tmp/agy-preview.md"]
+        M --> N["原地覆写 /tmp/agy-message.md（保留 inode）"]
+        N --> O["open /tmp/agy-message.md（系统默认 Markdown 应用）"]
     end
 ```
 
@@ -64,7 +64,7 @@ flowchart TD
 
 ---
 
-## 4. 三层精准会话定位（`scripts/preview_reply.py`）
+## 4. 三层精准会话定位（`scripts/open_message.py`）
 
 当指定 `--block <block_id>` 运行时，脚本只针对这一个窗格解析会话，**绝不借用其他标签页的对话**：
 
@@ -101,13 +101,14 @@ flowchart TD
 
 ## 6. 单文件原地覆写与实时刷新机制
 
-针对 `Markdown Preview.app` 的实际行为做了两处针对性设计：
+针对 macOS 上的 Markdown 查看器与编辑器（例如 `Markdown Preview.app`、Typora、MarkEdit 等）的常见行为做了三处针对性设计：
 
-1. **为什么保留单个 `/tmp/agy-preview.md`**：
-   - 检查 `Markdown Preview.app`（`sh.pluk.md-preview`）可知，它的命令行工具与 `md-preview://file/<绝对路径>` 都要求传入磁盘文件路径，不支持直接从标准输入或 URL 传入文本内容；而如果通过模拟 `Cmd + N` 新建“未命名”文档再粘贴，每次按 `Cmd + W` 关闭都会弹出保存确认框。
-   - 统一写入 `/tmp/agy-preview.md` 后，既不会积累一堆历史文件，重启电脑后 `/tmp` 也会自动清理，而且按 `Cmd + W` 可以直接关闭窗口不弹窗。
+1. **为什么保留单个 `/tmp/agy-message.md`**：
+   - 大多数 macOS Markdown 预览器与编辑器直接通过文件路径或 LaunchServices 打开文件时都需要传入磁盘文件路径；而如果模拟 `Cmd + N` 新建“未命名”文档再粘贴，每次按 `Cmd + W` 关闭往往会弹出保存确认框。
+   - 统一写入 `/tmp/agy-message.md` 后，既不会积累一堆历史文件，重启电脑后 `/tmp` 也会自动清理，而且按 `Cmd + W` 可以直接关闭窗口不弹窗。
 2. **原地覆写（保留 inode）而不是原子重命名**：
-   - 写入 `/tmp/agy-preview.md` 时使用常规的 `open(OUT_FILE, "w")` 原地截断并写入，刻意不使用 `os.replace` 替换文件。
-   - 这样保持了文件系统的同一个 inode：当 `Markdown Preview.app` 已经开着预览窗口时，它监听的文件句柄不会失效，能够直接原地刷新成最新回复。
-3. **通过 Bundle ID 直接唤起**：
-   - 使用 `/usr/bin/open -b sh.pluk.md-preview /tmp/agy-preview.md`，不依赖 `~/.local/bin` 是否在 `PATH` 中（Rex 的 `rex.exec` 等非交互环境也能稳定拉起）。
+   - 写入 `/tmp/agy-message.md` 时使用常规的 `open(OUT_FILE, "w")` 原地截断并写入，刻意不使用 `os.replace` 替换文件。
+   - 这样保持了文件系统的同一个 inode：当监听文件变更的 Markdown 查看器已经开着预览窗口时，它监听的文件句柄不会失效，能够直接原地刷新成最新回复。
+3. **默认走系统 `.md` 文件关联，同时支持按需覆盖**：
+   - 默认调用 `/usr/bin/open /tmp/agy-message.md`，直接遵循 macOS LaunchServices 为 `.md` 设置的默认打开方式，不依赖 `~/.local/bin` 是否在 `PATH` 中，也无需绑定特定应用。
+   - 如需临时改用特定应用，可设置环境变量 `AGY_OPEN_MESSAGE_APP`（支持 Bundle ID 如 `sh.pluk.md-preview`，或应用名称 / `.app` 路径）。
