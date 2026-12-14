@@ -2,6 +2,20 @@
 
 本项目的所有重要变更都会记录在此文件中。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.1.1] - 2026-12-14
+
+### 修复
+
+- 修复在 `~/.zshrc` 中设置的 `export AGY_OPEN_MESSAGE_APP="..."` 通过 Rex 快捷键触发时不生效的问题：[`scripts/open_message.py`](scripts/open_message.py) 新增 `read_proc_env()`，通过 macOS 原生 `sysctl`（`KERN_PROCARGS2`）读取当前聚焦窗格内 `agy` 进程的真实环境变量（完整保留带空格路径如 `/Applications/Visual Studio Code.app`）。
+
+### 新增
+
+- [`scripts/open_message.py`](scripts/open_message.py) 支持 `--app` 参数，[`rex/init.lua`](rex/init.lua) 动作 `agy_open_message` 支持可选参数 `app`（例如 `rex do -b "$REX_BLOCK" agy_open_message app="Visual Studio Code" --json`），优先级为 `--app` → 当前脚本环境 `AGY_OPEN_MESSAGE_APP` → 聚焦窗格 `agy` 进程环境 `AGY_OPEN_MESSAGE_APP` → 系统默认 `.md` 打开方式。
+
+### 文档
+
+- 同步更新 [`README.md`](README.md) 与 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 中的目标应用解析说明。
+
 ## [1.1.0] - 2026-12-14
 
 ### 变更

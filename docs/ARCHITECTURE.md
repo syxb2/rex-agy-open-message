@@ -111,4 +111,4 @@ flowchart TD
    - 这样保持了文件系统的同一个 inode：当监听文件变更的 Markdown 查看器已经开着预览窗口时，它监听的文件句柄不会失效，能够直接原地刷新成最新回复。
 3. **默认走系统 `.md` 文件关联，同时支持按需覆盖**：
    - 默认调用 `/usr/bin/open /tmp/agy-message.md`，直接遵循 macOS LaunchServices 为 `.md` 设置的默认打开方式，不依赖 `~/.local/bin` 是否在 `PATH` 中，也无需绑定特定应用。
-   - 如需临时改用特定应用，可设置环境变量 `AGY_OPEN_MESSAGE_APP`（支持 Bundle ID 如 `sh.pluk.md-preview`，或应用名称 / `.app` 路径）。
+   - 如需改用特定应用而非系统默认关联，支持按优先级解析：`--app` 参数 → 当前脚本环境变量 `AGY_OPEN_MESSAGE_APP` → 当前聚焦窗格内 `agy` 进程的环境变量 `AGY_OPEN_MESSAGE_APP`（通过 macOS `sysctl` `KERN_PROCARGS2` 读取，解决后台 `Rex Server` 不加载 `~/.zshrc` 导致终端 `export` 不可见的问题）→ 系统默认 `.md` 打开方式。支持传入 Bundle ID（如 `sh.pluk.md-preview`）、应用名称或 `.app` 路径。

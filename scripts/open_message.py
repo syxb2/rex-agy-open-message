@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ctypes
 from datetime import datetime
 import glob
 import json
@@ -12,6 +13,7 @@ import plistlib
 import re
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import urllib.parse
@@ -287,18 +289,70 @@ def find_transcript_from_map(block_id: str) -> tuple[float, Source] | None:
     return None
 
 
+def read_proc_env(pid: int) -> dict[str, str]:
+    """Read NUL-delimited environment variables of a macOS process via KERN_PROCARGS2."""
+    try:
+        libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN = 1, KERN_PROCARGS2 = 49
+        size = ctypes.c_size_t(0)
+        if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or size.value <= 4:
+            return {}
+        buf = ctypes.create_string_buffer(size.value + 1024)
+        buf_size = ctypes.c_size_t(len(buf))
+        if libc.sysctl(mib, 3, buf, ctypes.byref(buf_size), None, 0) != 0 or buf_size.value <= 4:
+            return {}
+
+        raw = buf.raw[: buf_size.value]
+        argc = struct.unpack_from("<i", raw, 0)[0]
+        if argc < 0:
+            return {}
+        pos = 4
+        nul = raw.find(b"\x00", pos)
+        if nul < 0:
+            return {}
+        pos = nul
+        while pos < len(raw) and raw[pos] == 0:
+            pos += 1
+        for _ in range(argc):
+            nul = raw.find(b"\x00", pos)
+            if nul < 0:
+                return {}
+            pos = nul + 1
+
+        env: dict[str, str] = {}
+        while pos < len(raw):
+            if raw[pos] == 0:
+                pos += 1
+                continue
+            nul = raw.find(b"\x00", pos)
+            if nul < 0:
+                entry = raw[pos:]
+                pos = len(raw)
+            else:
+                entry = raw[pos:nul]
+                pos = nul + 1
+            eq = entry.find(b"=")
+            if eq > 0:
+                key = entry[:eq].decode("utf-8", errors="replace")
+                val = entry[eq + 1 :].decode("utf-8", errors="replace")
+                env[key] = val
+        return env
+    except Exception:
+        return {}
+
+
 def resolve_block_transcript(
     rex_bin: str,
     clean_env: dict[str, str],
     block_id: str,
-) -> tuple[Source | None, str | None]:
+) -> tuple[Source | None, int | None, str | None]:
     agy_pid = find_agy_pid_in_block(rex_bin, clean_env, block_id)
     if agy_pid is None:
-        return None, "No Antigravity CLI running in the focused Rex pane."
+        return None, None, "No Antigravity CLI running in the focused Rex pane."
 
     live_source = find_live_conv_via_lsof(agy_pid)
     if live_source is not None:
-        return live_source, None
+        return live_source, agy_pid, None
 
     candidates: list[tuple[float, Source]] = []
     mapped = find_transcript_from_map(block_id)
@@ -310,9 +364,9 @@ def resolve_block_transcript(
 
     if candidates:
         candidates.sort(key=lambda item: item[0], reverse=True)
-        return candidates[0][1], None
+        return candidates[0][1], agy_pid, None
 
-    return None, "No active Antigravity conversation in the focused Rex pane."
+    return None, agy_pid, "No active Antigravity conversation in the focused Rex pane."
 
 
 def resolve_latest_source() -> Source | None:
@@ -499,8 +553,21 @@ def extract_replies(source: Source) -> list[str]:
     return extract_replies_from_jsonl(path)
 
 
-def build_open_cmd(file_path: str) -> tuple[list[str], str]:
-    app = (os.environ.get("AGY_OPEN_MESSAGE_APP") or "").strip()
+def resolve_target_app(cli_app: str | None, agy_pid: int | None) -> str:
+    if cli_app and cli_app.strip():
+        return cli_app.strip()
+    env_app = (os.environ.get("AGY_OPEN_MESSAGE_APP") or "").strip()
+    if env_app:
+        return env_app
+    if agy_pid is not None:
+        proc_app = (read_proc_env(agy_pid).get("AGY_OPEN_MESSAGE_APP") or "").strip()
+        if proc_app:
+            return proc_app
+    return ""
+
+
+def build_open_cmd(file_path: str, app_name: str = "") -> tuple[list[str], str]:
+    app = app_name.strip()
     if not app:
         return ["/usr/bin/open", file_path], "default Markdown app"
     if "/" not in app and "." in app and not app.lower().endswith(".app"):
@@ -508,20 +575,31 @@ def build_open_cmd(file_path: str) -> tuple[list[str], str]:
     return ["/usr/bin/open", "-a", app, file_path], app
 
 
-def parse_args(argv: list[str]) -> tuple[str | None, str]:
+def parse_args(argv: list[str]) -> tuple[str | None, str | None, str]:
     block_id: str | None = None
+    app_name: str | None = None
     positional: list[str] = []
     i = 0
     while i < len(argv):
         arg = argv[i]
         if arg == "--block":
             if i + 1 >= len(argv):
-                return block_id, "__MISSING_BLOCK__"
+                return block_id, app_name, "__MISSING_BLOCK__"
             block_id = argv[i + 1].strip()
             i += 2
             continue
         if arg.startswith("--block="):
             block_id = arg.split("=", 1)[1].strip()
+            i += 1
+            continue
+        if arg == "--app":
+            if i + 1 >= len(argv):
+                return block_id, app_name, "__MISSING_APP__"
+            app_name = argv[i + 1].strip()
+            i += 2
+            continue
+        if arg.startswith("--app="):
+            app_name = arg.split("=", 1)[1].strip()
             i += 1
             continue
         positional.append(arg)
@@ -530,13 +608,16 @@ def parse_args(argv: list[str]) -> tuple[str | None, str]:
     raw_n = positional[0].strip() if positional else ""
     if len(positional) > 1:
         raw_n = " ".join(positional).strip()
-    return block_id, raw_n
+    return block_id, app_name, raw_n
 
 
 def main() -> int:
-    block_id, raw_arg = parse_args(sys.argv[1:])
+    block_id, cli_app, raw_arg = parse_args(sys.argv[1:])
     if raw_arg == "__MISSING_BLOCK__":
         print("Missing value for --block.")
+        return 1
+    if raw_arg == "__MISSING_APP__":
+        print("Missing value for --app.")
         return 1
 
     if raw_arg == "":
@@ -548,6 +629,7 @@ def main() -> int:
         return 1
 
     source: Source | None = None
+    agy_pid: int | None = None
     rex_bin = find_rex_bin()
     clean_env = os.environ.copy()
     for var_name in ("REX_BLOCK", "REX_SESSION", "REX_WINDOW"):
@@ -557,14 +639,14 @@ def main() -> int:
         if not rex_bin:
             print("Rex CLI not found.")
             return 1
-        source, err = resolve_block_transcript(rex_bin, clean_env, block_id)
+        source, agy_pid, err = resolve_block_transcript(rex_bin, clean_env, block_id)
         if err:
             print(err)
             return 1
     elif rex_bin:
         focused_block = get_focused_rex_block(rex_bin, clean_env)
         if focused_block:
-            source, err = resolve_block_transcript(rex_bin, clean_env, focused_block)
+            source, agy_pid, err = resolve_block_transcript(rex_bin, clean_env, focused_block)
             if err:
                 print(err)
                 return 1
@@ -591,7 +673,8 @@ def main() -> int:
     with open(OUT_FILE, "w", encoding="utf-8") as f:
         f.write(target_reply.rstrip() + "\n")
 
-    open_cmd, target_label = build_open_cmd(OUT_FILE)
+    target_app = resolve_target_app(cli_app, agy_pid)
+    open_cmd, target_label = build_open_cmd(OUT_FILE, target_app)
     if os.environ.get("AGY_OPEN_MESSAGE_NO_OPEN") != "1":
         proc = subprocess.run(
             open_cmd,

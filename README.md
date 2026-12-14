@@ -14,7 +14,7 @@
 - macOS
 - [Rex](https://www.superlogical.com/rex/docs/what-is-rex)（支持 `rex` CLI 与 `~/.config/rex/init.lua`）
 - Google Antigravity CLI（`agy`）
-- macOS 上已关联 `.md` 文件的默认应用（例如 [Markdown Preview.app](https://github.com/pluk-inc/markdown-preview)、Typora、MarkEdit、CotEditor 等；也可通过环境变量 `AGY_OPEN_MESSAGE_APP` 临时指定应用名、`.app` 路径或 Bundle ID）
+- macOS 上已关联 `.md` 文件的默认应用（例如 [Markdown Preview.app](https://github.com/pluk-inc/markdown-preview)、Typora、MarkEdit、CotEditor 等；也可在 `~/.zshrc` 中设置 `export AGY_OPEN_MESSAGE_APP="/Applications/Visual Studio Code.app"` 或 Bundle ID 来覆盖，修改后需新开或重启 `agy` 会话）
 
 ## 项目结构
 
@@ -71,6 +71,7 @@ rex config reload
 ```bash
 rex do -b "$REX_BLOCK" agy_open_message --json
 rex do -b "$REX_BLOCK" agy_open_message n=2 --json
+rex do -b "$REX_BLOCK" agy_open_message app="Visual Studio Code" --json
 ```
 
 ## 卸载与回滚

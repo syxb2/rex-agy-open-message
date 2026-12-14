@@ -18,7 +18,7 @@ end
 rex.action{
   name = "agy_open_message",
   title = "Antigravity: Open Message",
-  args = { n = "string?" },
+  args = { n = "string?", app = "string?" },
   run = function(ctx, args)
     local script = find_open_message_script()
     if not script then
@@ -38,10 +38,15 @@ rex.action{
       n = val
     end
     local block_id = (ctx and ctx.block_id) or ""
+    local app = (args and args.app ~= nil) and tostring(args.app) or ""
     local cmd = { "/usr/bin/python3", script }
     if block_id ~= "" then
       table.insert(cmd, "--block")
       table.insert(cmd, block_id)
+    end
+    if app ~= "" then
+      table.insert(cmd, "--app")
+      table.insert(cmd, app)
     end
     if n ~= "" then
       table.insert(cmd, n)
