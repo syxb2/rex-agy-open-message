@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Silently maps the owning Rex block to the active Antigravity CLI transcript."""
+"""Silently maps the owning Rex block to the active Antigravity CLI conversation ID."""
 
 from __future__ import annotations
 
@@ -48,7 +48,6 @@ def track_session(payload: dict) -> None:
         return
 
     conv_id = str(payload.get("conversationId") or "").strip()
-    transcript_path = str(payload.get("transcriptPath") or "").strip()
     if not conv_id:
         return
 
@@ -63,7 +62,6 @@ def track_session(payload: dict) -> None:
     data = {
         "block_id": block_id,
         "conversation_id": conv_id,
-        "transcript_path": transcript_path,
         "updated_at": time.time(),
     }
     tmp_target.write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")

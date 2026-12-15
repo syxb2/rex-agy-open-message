@@ -8,8 +8,8 @@
 
 整个方案由两部分配合完成：
 
-1. **被动静默追踪侧（`agy` 插件）**：通过 [`hooks.json`](../hooks.json) 挂载 [`scripts/track_rex_session.py`](../scripts/track_rex_session.py)，在对话生命周期节点把 `REX_BLOCK` 窗格标识与当前主对话记录路径的映射实时写入 `/tmp/agy-rex-map/`。
-2. **主动触发提取侧（Rex 原生动作 + Python 提取器）**：通过 [`rex/init.lua`](../rex/init.lua) 接收当前聚焦窗格的 `ctx.block_id` 与触发方式 `ctx.origin`，调用 [`scripts/open_message.py`](../scripts/open_message.py) 精确定位该窗格的会话并提取第 `n` 条最终回复，原地覆写 `/tmp/agy-message.md` 后交由系统默认 Markdown 应用打开。
+1. **被动静默追踪侧（`agy` 插件）**：通过 [`hooks.json`](../hooks.json) 挂载 [`scripts/track_rex_session.py`](../scripts/track_rex_session.py)，在对话生命周期节点把 `REX_BLOCK` 窗格标识与当前主会话 ID 的映射实时写入 `/tmp/agy-rex-map/`。
+2. **主动触发提取侧（Rex 原生动作 + Python 提取器）**：通过 [`rex/init.lua`](../rex/init.lua) 接收当前聚焦窗格的 `ctx.block_id` 与触发方式 `ctx.origin`，调用 [`scripts/open_message.py`](../scripts/open_message.py) 精确定位该窗格的会话数据库 `conversations/<UUID>.db` 并提取第 `n` 条最终回复，原地覆写 `/tmp/agy-message.md` 后交由系统默认 Markdown 应用打开。
 
 ```mermaid
 flowchart TD
@@ -28,7 +28,7 @@ flowchart TD
         I --> J
         J --> K["rex block call process 检查窗格中是否运行 agy"]
         K --> L["按 lsof(presence.lock -> .db -> brain) 或映射表/resume记录定位"]
-        L --> M["优先读 transcript_full.jsonl，缺失时只读解析 conversations/*.db"]
+        L --> M["只读解析 conversations/*.db 提取最终回复"]
         M --> N["原地覆写 /tmp/agy-message.md（保留 inode）"]
         N --> O["open /tmp/agy-message.md（系统默认 Markdown 应用）"]
     end
@@ -60,7 +60,7 @@ flowchart TD
 - **过滤同一回合内的工具循环**：当 `hookEventName == "PreInvocation"` 时，仅在 `invocationNum == 0` 时更新映射，避免一轮多步工具调用期间重复写盘。
 - **子代理隔离（`is_subagent`）**：通过只读方式连接 `conversation_summaries.db`（带 `OSError` 与 `sqlite3.Error` 容错），查询 `parent_conversation_id` 与 `nesting_depth`。只要判定当前是子代理会话就直接跳过，防止后台子代理把主界面所在窗格的映射覆盖掉。
 - **为什么不能仅靠生命周期钩子**：`agy` 在执行 `/resume` 恢复已有会话时，**不会主动触发任何生命周期钩子**（目前只有 `SessionStart`、`PreInvocation`、`Stop` 等事件，尚无 `SessionResume`）。因此，在新开的 `agy` 中刚 `/resume` 完还未发送新消息时，`/tmp/agy-rex-map/` 里还没有该窗格的映射，这一场景需要依赖下一节的“第一层实时句柄识别”立即补齐。
-- **空路径容错**：即使部分钩子载荷只提供了 `conversationId` 而尚未生成 `transcriptPath`，`track_rex_session.py` 也会照常写入映射；后续提取侧会再按 `conversation_id` 自动回溯数据库与日志来源。
+- **极简映射字段**：[`track_rex_session.py`](../scripts/track_rex_session.py) 只要收到 `conversationId` 即写入 `/tmp/agy-rex-map/`，仅保存 `block_id`、`conversation_id` 与 `updated_at`，提取侧再按 `conversation_id` 直接定位对应的 SQLite 会话数据库。
 
 ---
 
@@ -78,23 +78,19 @@ flowchart TD
    - **第二层（映射表与 Rex 恢复记录择新）**：当会话空闲且上述句柄均未被 `lsof` 捕获时，同时读取两个来源并按时间戳取最新值：
      - 来源 A：`/tmp/agy-rex-map/<safe_block_id>.json`（由追踪钩子实时写入的 `updated_at`）。
      - 来源 B：`rex block call -b <block_id> program_resume_records` 中带 `--resume <UUID>` 的命令及 `reported_at`（因此即使是在安装本插件之前就已经开着的旧窗口，只要曾经上报过恢复记录也能直接识别）。
-   - **仅限脱离 Rex 运行时的兜底**：只有当未传入 `--block` 且无法连接 Rex 服务时，才退化为扫描 `~/.gemini/antigravity-cli/brain/` 与 `conversations/` 下修改时间最新的记录文件。
-3. **数据源优先级**：拿到会话 UUID 后，按完整度依次选用数据源：
-   1. `brain/<UUID>/.system_generated/logs/transcript_full.jsonl`（存在且非空时优先读取）。
-   2. `conversations/<UUID>.db`（从 Antigravity Desktop 同步过来、或刚 `/resume` 尚未在 CLI 发起新一轮对话的会话，往往还没有生成 `.system_generated/logs/`，此时直接读取结构完整的 SQLite 数据库）。
-   3. `brain/<UUID>/.system_generated/logs/transcript.jsonl`（仅前两者均不可用时回退）。
+   - **仅限脱离 Rex 运行时的兜底**：只有当未传入 `--block` 且无法连接 Rex 服务时，才退化为扫描 `~/.gemini/antigravity-cli/conversations/` 下修改时间最新的 `.db` 文件（同时计入 `-wal` 文件时间戳）。
+3. **单一数据源**：拿到会话 UUID 后，统一直接只读解析 `conversations/<UUID>.db`。无论是常规对话、刚 `/resume` 恢复的对话、`/resume` 后继续发起新对话，还是从 Antigravity Desktop 同步过来的会话，SQLite 数据库中都保存着从头到尾的完整结构化记录。
 
 ---
 
 ## 5. 精准提取倒数第 `n` 条最终回复
 
-在 `agy` 中，无论是 `transcript_full.jsonl` 还是 `conversations/<UUID>.db`，模型一轮回复如果包含多次工具调用，都会产生多条带过程旁白的中间回复。为了保证 `n` 的计数与你在屏幕上看到的最终回复一一对应，两条提取路径采用完全一致的过滤规则：
+在 `agy` 中，`conversations/<UUID>.db` 里模型一轮回复如果包含多次工具调用，都会产生多条带过程旁白的中间回复。为了保证 `n` 的计数与你在屏幕上看到的最终回复一一对应，提取逻辑会对过程旁白做统一过滤：
 
-- **JSONL 路径（`extract_replies_from_jsonl`）**：收集 `type == "PLANNER_RESPONSE"`、非空 `content` 且 **不包含 `tool_calls`** 的记录作为最终回复列表（仅当整个会话没有任何无工具调用的条目时，才回退到全部非空 `PLANNER_RESPONSE`）。
-- **只读 SQLite + Protobuf 路径（`extract_replies_from_sqlite`）**：
-  - 针对刚 `/resume` 或来自 Antigravity Desktop、尚未生成 `.system_generated/logs/` 的会话，直接只读查询 `conversations/<UUID>.db` 中的 `steps` 表（`WHERE step_type = 15 ORDER BY idx`）。
+- **只读 SQLite + Protobuf 解析（`extract_replies_from_sqlite`）**：
+  - 直接只读查询 `conversations/<UUID>.db` 中的 `steps` 表（`WHERE step_type = 15 ORDER BY idx`），完整覆盖常规对话、从 Antigravity Desktop 同步的会话，以及 `/resume` 恢复后继续对话的完整上下文历史。
   - 连接数据库时，若同目录不存在 `-wal` 文件则使用 `?mode=ro&immutable=1`（避免空闲 WAL 数据库在无 `-shm` 时报无法打开），若存在 `-wal` 或只读打开失败则回退到连接后立即执行 `PRAGMA query_only = ON`，全程不写锁、不改库。
-  - 使用 Python 标准库解析 Protobuf 线缆格式：从外层提取字段 `20`（`PlannerResponse`），再从内层取字段 `8`（`modified_response`）优先、字段 `1`（`response`）兜底作为正文，并根据是否存在字段 `7`（工具调用）过滤过程旁白，使提取结果与 `transcript_full.jsonl` 保持逐条一致。
+  - 使用 Python 标准库解析 Protobuf 线缆格式：从外层提取字段 `20`（`PlannerResponse`），再从内层取字段 `8`（`modified_response`）优先、字段 `1`（`response`）兜底作为正文，并收集不存在字段 `7`（工具调用）的条目作为最终回复列表（仅当整个会话没有任何无工具调用的条目时，才回退到全部非空回复）。
 - **参数校验与倒序索引**：默认 `n = 1`，仅接受正整数；非正整数返回 `Invalid argument: expected a positive integer (e.g. 2).`；超过总条数时返回 `Only <total> response(s) available.`；有效时通过 `replies[-n]` 精准取回目标 Markdown 文本。
 
 ---

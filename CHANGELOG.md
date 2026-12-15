@@ -2,6 +2,20 @@
 
 本项目的所有重要变更都会记录在此文件中。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.1.2] - 2026-12-15
+
+### 修复
+
+- 修复在 `agy` 中 `/resume` 历史对话并继续发起新一轮对话后，执行 `Antigravity: Open Message` 输入 `n >= 2` 时误报 `Only 1 response available.` 的问题：由于 `agy` 恢复对话后仅将恢复后的新增步骤写入 `transcript_full.jsonl`，完整历史保存在 `conversations/<UUID>.db` 中，现调整 [`scripts/open_message.py`](scripts/open_message.py) 统一直接只读解析 `conversations/<UUID>.db`（并在扫描最新会话时计入 `-wal` 文件时间戳）。
+
+### 精简
+
+- 移除 [`scripts/open_message.py`](scripts/open_message.py) 中冗余的 JSONL 日志读取与回退逻辑，并移除 [`scripts/track_rex_session.py`](scripts/track_rex_session.py) 中不再使用的 `transcript_path` 字段，保持最小化实现。
+
+### 文档
+
+- 同步更新 [`README.md`](README.md) 与 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 中的会话数据读取说明。
+
 ## [1.1.1] - 2026-12-14
 
 ### 修复
