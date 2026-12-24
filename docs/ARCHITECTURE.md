@@ -9,7 +9,7 @@
 整个方案由两部分配合完成：
 
 1. **被动静默追踪侧（`agy` 插件）**：通过 [`hooks.json`](../hooks.json) 挂载 [`scripts/track_rex_session.py`](../scripts/track_rex_session.py)，在对话生命周期节点把 `REX_BLOCK` 窗格标识与当前主会话 ID 的映射实时写入 `/tmp/agy-rex-map/`。
-2. **主动触发提取侧（Rex 原生动作 + Python 提取器）**：通过 [`rex/init.lua`](../rex/init.lua) 接收当前聚焦窗格的 `ctx.block_id` 与触发方式 `ctx.origin`，调用 [`scripts/open_message.py`](../scripts/open_message.py) 精确定位该窗格的会话数据库 `conversations/<UUID>.db` 并提取第 `n` 条最终回复，原地覆写 `/tmp/agy-message.md` 后交由系统默认 Markdown 应用打开。
+2. **主动触发提取侧（Rex 原生动作 + Python 提取器）**：通过 [`rex/agy_open_message.lua`](../rex/agy_open_message.lua)（由 [`rex/init.lua`](../rex/init.lua) 引入并绑定快捷键）接收当前聚焦窗格的 `ctx.block_id` 与触发方式 `ctx.origin`，调用 [`scripts/open_message.py`](../scripts/open_message.py) 精确定位该窗格的会话数据库 `conversations/<UUID>.db` 并提取第 `n` 条最终回复，原地覆写 `/tmp/agy-message.md` 后交由系统默认 Markdown 应用打开。
 
 ```mermaid
 flowchart TD
@@ -21,7 +21,7 @@ flowchart TD
     end
 
     subgraph Active["主动预览路径（Rex 快捷键或命令面板）"]
-        F["用户按 Cmd+Shift+O 或从 Cmd+Shift+P 触发"] --> G["rex/init.lua: agy_open_message"]
+        F["用户按 Cmd+Shift+O 或从 Cmd+Shift+P 触发"] --> G["rex/agy_open_message.lua: agy_open_message"]
         G --> G1{"当前窗格是否运行 agy CLI"}
         G1 -- "否" --> G2["静默跳过返回"]
         G1 -- "是" --> H{"ctx.origin == palette 且未传 n"}
@@ -48,7 +48,7 @@ flowchart TD
 2. **不采用外部全局启动器（例如 Raycast）作为主入口**：
    - 当你在同一个 Rex 窗口里切换不同的垂直标签页（Tab / Session）时，Rex 客户端会把当前点选的标签页保存在应用内存中，并不会每次都即时刷新磁盘偏好设置（`Workspace.lastFocusedSession`），服务端也没有提供直接查询“当前鼠标点中哪个标签页”的外部接口。
    - 因此外部进程在刚切完标签页后读到的可能是上一个标签页的状态。
-3. **采用 `rex/init.lua` 原生动作的优势**：
+3. **采用 Rex 原生动作模块（`rex/agy_open_message.lua` + `rex/init.lua`）的优势**：
    - 当你在 Rex 内触发动作时，Rex 会直接通过 `ctx.block_id` 把**当前聚焦窗格的真实 ID** 传进来，彻底消除跨标签页与跨分屏串线。
    - 借助 `ctx.origin` 可以区分入口：按快捷键 `Cmd + Shift + O`（`"key"`）时跳过询问直接打开最新回复；从命令面板 `Cmd + Shift + P`（`"palette"`）进入时则调用 `rex.ui.input` 弹出输入框，解决命令面板选中后直接回车无法填 `n` 的问题。
    - 在执行脚本前先通过 `com.superlogical.terminal.process` 检查当前窗格的前台及祖先进程链中是否包含 `antigravity` / `agy`，仅在 `agy` CLI 窗格中生效，非 `agy` 窗格静默跳过。

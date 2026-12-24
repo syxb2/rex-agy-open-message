@@ -2,6 +2,20 @@
 
 本项目的所有重要变更都会记录在此文件中。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.2.0] - 2026-12-25
+
+### 新增
+
+- 新增一键安装脚本 [`install.sh`](install.sh)：自动安装或更新 `agy` 插件，覆盖复制 `rex/` 下除 `init.lua` 外的模块脚本至 `~/.config/rex/`；当 `~/.config/rex/init.lua` 尚未包含该插件配置时自动追加引入与默认快捷键，已存在则保持原样不变；最后自动执行 `rex config check` 与 `rex config reload`。
+
+### 变更
+
+- 参照 `~/.config/rex` 的模块化配置风格，将 [`rex/init.lua`](rex/init.lua) 拆分为独立动作模块 [`rex/agy_open_message.lua`](rex/agy_open_message.lua) 与精简入口 [`rex/init.lua`](rex/init.lua)（仅保留 `require("agy_open_message")` 与默认快捷键绑定 `Cmd + Shift + O`），方便后续覆盖升级模块而不影响用户自定义快捷键。
+
+### 文档
+
+- 同步更新 [`README.md`](README.md)、[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 与 [`plugin.json`](plugin.json) 版本号。
+
 ## [1.1.3] - 2026-12-24
 
 ### 变更
