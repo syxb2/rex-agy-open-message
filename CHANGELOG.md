@@ -2,6 +2,17 @@
 
 本项目的所有重要变更都会记录在此文件中。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.1.3] - 2026-12-24
+
+### 变更
+
+- 将 [`rex/init.lua`](rex/init.lua) 中的默认快捷键由 `Cmd + Shift + M` 调整为 `Cmd + Shift + O`。
+- 限制 `agy_open_message` 仅在运行 `agy` CLI（前台或祖先进程包含 `antigravity` / `agy`）的 Rex 终端窗格中生效，在非 `agy` 窗格中静默跳过，避免误触发。
+
+### 文档
+
+- 同步更新 [`README.md`](README.md)、[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`docs/Notes.md`](docs/Notes.md) 与 [`plugin.json`](plugin.json) 版本号。
+
 ## [1.1.2] - 2026-12-15
 
 ### 修复

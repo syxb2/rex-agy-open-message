@@ -26,14 +26,14 @@ rex-agy-open-message/
 │   ├── track_rex_session.py       # 静默记录 REX_BLOCK 与当前会话 ID 的映射
 │   └── open_message.py            # 提取指定窗格的 agy 回复并用默认 Markdown 应用打开
 ├── rex/
-│   └── init.lua                   # Rex 自定义动作与 Cmd+Shift+M 快捷键绑定
+│   └── init.lua                   # Rex 自定义动作与 Cmd+Shift+O 快捷键绑定
 ├── LICENSE
 └── README.md
 ```
 
 ## 工作原理
 
-1. **Rex 原生传入聚焦窗格**：在 Rex 中按下 `Cmd + Shift + M` 或从命令面板触发 **Antigravity: Open Message** 时，[`rex/init.lua`](rex/init.lua) 会读取当前聚焦窗格的 `ctx.block_id` 并传入 [`scripts/open_message.py`](scripts/open_message.py)。
+1. **Rex 原生传入聚焦窗格**：在 Rex 中按下 `Cmd + Shift + O` 或从命令面板触发 **Antigravity: Open Message** 时，[`rex/init.lua`](rex/init.lua) 会先确认当前聚焦窗格内正在运行 `antigravity` / `agy` 进程（非 `agy` 窗格会静默跳过，避免误触发），再读取 `ctx.block_id` 并传入 [`scripts/open_message.py`](scripts/open_message.py)。
 2. **三层精确解析该窗格的 `agy` 会话**：
    - 先通过 `rex block call -b <block_id> process` 确认该窗格内运行着 `antigravity` / `agy` 进程。
    - 优先使用 `lsof` 按 `presence/<UUID>.lock`、`conversations/<UUID>.db`、`brain/<UUID>` 顺序识别该进程当前占用的主会话 UUID（新窗口刚 `/resume` 完还未发消息也能立刻定位）；其次对比 `/tmp/agy-rex-map/` 映射（由静默钩子 [`scripts/track_rex_session.py`](scripts/track_rex_session.py) 维护，自动过滤子代理）和 Rex 的 `program_resume_records`。
@@ -64,7 +64,7 @@ rex config reload
 
 ## 使用方法
 
-- **一键打开当前窗格的最新回复**：在任意 Rex 标签页或分屏中按下 **`Cmd + Shift + M`**
+- **一键打开当前窗格的最新回复**：在运行 `agy` CLI 的 Rex 标签页或分屏中按下 **`Cmd + Shift + O`**（在非 `agy` 窗格中按下不会生效）
 - **打开倒数第 N 条回复**：按下 **`Cmd + Shift + P`** 打开 Rex 命令面板 -> 选中 **`Antigravity: Open Message`** 回车后会弹出输入框，输入 `n`（例如 `2`）再回车即可（留空直接回车默认打开最新第 1 条，按 `Esc` 取消）
 - **命令行测试或直接调用**：
 

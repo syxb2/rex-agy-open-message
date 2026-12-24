@@ -21,8 +21,10 @@ flowchart TD
     end
 
     subgraph Active["主动预览路径（Rex 快捷键或命令面板）"]
-        F["用户按 Cmd+Shift+M 或从 Cmd+Shift+P 触发"] --> G["rex/init.lua: agy_open_message"]
-        G --> H{"ctx.origin == palette 且未传 n"}
+        F["用户按 Cmd+Shift+O 或从 Cmd+Shift+P 触发"] --> G["rex/init.lua: agy_open_message"]
+        G --> G1{"当前窗格是否运行 agy CLI"}
+        G1 -- "否" --> G2["静默跳过返回"]
+        G1 -- "是" --> H{"ctx.origin == palette 且未传 n"}
         H -- "是" --> I["弹出 rex.ui.input 输入框填写 n"]
         H -- "否" --> J["直接带着 ctx.block_id 调用 open_message.py"]
         I --> J
@@ -48,7 +50,8 @@ flowchart TD
    - 因此外部进程在刚切完标签页后读到的可能是上一个标签页的状态。
 3. **采用 `rex/init.lua` 原生动作的优势**：
    - 当你在 Rex 内触发动作时，Rex 会直接通过 `ctx.block_id` 把**当前聚焦窗格的真实 ID** 传进来，彻底消除跨标签页与跨分屏串线。
-   - 借助 `ctx.origin` 可以区分入口：按快捷键 `Cmd + Shift + M`（`"key"`）时跳过询问直接打开最新回复；从命令面板 `Cmd + Shift + P`（`"palette"`）进入时则调用 `rex.ui.input` 弹出输入框，解决命令面板选中后直接回车无法填 `n` 的问题。
+   - 借助 `ctx.origin` 可以区分入口：按快捷键 `Cmd + Shift + O`（`"key"`）时跳过询问直接打开最新回复；从命令面板 `Cmd + Shift + P`（`"palette"`）进入时则调用 `rex.ui.input` 弹出输入框，解决命令面板选中后直接回车无法填 `n` 的问题。
+   - 在执行脚本前先通过 `com.superlogical.terminal.process` 检查当前窗格的前台及祖先进程链中是否包含 `antigravity` / `agy`，仅在 `agy` CLI 窗格中生效，非 `agy` 窗格静默跳过。
 
 ---
 

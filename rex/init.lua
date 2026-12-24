@@ -1,3 +1,25 @@
+local function is_agy_process(proc)
+  if type(proc) ~= "table" then return false end
+  local name = type(proc.name) == "string" and proc.name:lower() or ""
+  if name == "antigravity" or name == "agy" then return true end
+  local path = type(proc.path) == "string" and proc.path:lower() or ""
+  if path:match("/antigravity$") or path:match("/agy$") then return true end
+  return false
+end
+
+local function is_agy_terminal(ctx)
+  if not ctx or not ctx.block_id then return false end
+  local ok, info = pcall(rex.block.call, "com.superlogical.terminal", "process", { block_id = ctx.block_id })
+  if not ok or type(info) ~= "table" then return false end
+  if is_agy_process(info.foreground) then return true end
+  if type(info.ancestors) == "table" then
+    for _, proc in ipairs(info.ancestors) do
+      if is_agy_process(proc) then return true end
+    end
+  end
+  return false
+end
+
 local function find_open_message_script()
   local home = (os and os.getenv and os.getenv("HOME")) or ""
   if home == "" then return nil end
@@ -20,6 +42,9 @@ rex.action{
   title = "Antigravity: Open Message",
   args = { n = "string?", app = "string?" },
   run = function(ctx, args)
+    if not is_agy_terminal(ctx) then
+      return
+    end
     local script = find_open_message_script()
     if not script then
       error("rex-agy-open-message script not found. Install the plugin or clone rex-agy-open-message.", 0)
@@ -64,4 +89,4 @@ rex.action{
   end,
 }
 
-rex.bind("cmd+shift+m", "agy_open_message")
+rex.bind("cmd+shift+o", "agy_open_message")
